@@ -6,6 +6,7 @@ on:
       dsh_ref: { type: string, required: true }
       product_name: { type: string, required: true }
       arch: { type: string, default: both }
+      image_tag: { type: string, required: true }
 
 permissions:
   contents: read
@@ -231,3 +232,10 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 14
+
+      # 存入 cache 供 build-docker-images job 下载（key 按 image_tag + 架构区分）
+      - name: 缓存产物 / Save artifacts to cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: dist
+          key: dsh-client-${{ inputs.image_tag }}-macos-${{ matrix.arch }}-${{ github.run_id }}

@@ -26,24 +26,69 @@ jobs:
     with:
       dsh_ref: 'dsh-v0.3.0-rc.4'
       product_name: '1Panel Enterprise Agent'
+      image_tag: ${{ inputs.dockerImageTag }}
   build-client-macos:
     name: 构建MacOS客户端
     uses: ./.github/workflows/build-client-macos.yml
     with:
       dsh_ref: 'dsh-v0.3.0-rc.4'
       product_name: '1Panel Enterprise Agent'
+      image_tag: ${{ inputs.dockerImageTag }}
   build-server-binary:
     name: 构建Server二进制文件
     runs-on: ubuntu-latest
     steps:
       - name: build
         run: |
-          eho > aa
+          echo > aa
   build-docker-images:
     name: 制作镜像
     needs: [build-client-linux, build-client-macos, build-server-binary]
     runs-on: ubuntu-latest
     steps:
+      # cache key 与子 workflow 的 save 严格一致（image_tag + 平台架构 + run_id）；
+      # 不带 restore-keys，未命中即失败，避免拿旧版本产物打镜像。
+      - name: 下载 Ubuntu amd64 客户端 / Restore ubuntu amd64
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: clients/ubuntu-amd64
+          key: dsh-client-${{ inputs.dockerImageTag }}-ubuntu-amd64-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: 下载 Ubuntu arm64 客户端 / Restore ubuntu arm64
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: clients/ubuntu-arm64
+          key: dsh-client-${{ inputs.dockerImageTag }}-ubuntu-arm64-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: 下载 macOS arm64 客户端 / Restore macos arm64
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: clients/macos-arm64
+          key: dsh-client-${{ inputs.dockerImageTag }}-macos-arm64-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: 下载 macOS x64 客户端 / Restore macos x64
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: clients/macos-x64
+          key: dsh-client-${{ inputs.dockerImageTag }}-macos-x64-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: 核对客户端产物 / List client artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          find clients -type f -exec ls -lh {} \;
+          for d in ubuntu-amd64 ubuntu-arm64; do
+            ls "clients/$d"/*.deb > /dev/null || { echo "缺少 $d deb"; exit 1; }
+          done
+          for d in macos-arm64 macos-x64; do
+            ls "clients/$d"/*.dmg > /dev/null || { echo "缺少 $d dmg"; exit 1; }
+          done
+
+      # TODO: 在此追加 docker build / push；产物在 clients/<platform>-<arch>/
       - name: build
         run: |
-          eho > aa
+          echo > aa
