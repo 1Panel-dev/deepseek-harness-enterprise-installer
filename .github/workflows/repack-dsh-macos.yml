@@ -72,10 +72,10 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       DSH_SRC_DIR: ${{ github.workspace }}/deepseek-harness
-      DSH_CACHE_DIR: ${{ runner.temp }}/dsh-cache
+      DSH_CACHE_DIR: ${{ github.workspace }}/.dsh-cache
       DSH_DESKTOP_TARGET_ARCH: ${{ matrix.arch }}
-      DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-cache
-      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/dsh-cache/electron-builder
+      DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ github.workspace }}/.dsh-cache
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.dsh-cache/electron-builder
     steps:
       # ---------- 1. 从 DSH 仓库下载源码 ----------
       - name: 解析上游 commit / Resolve upstream commit
