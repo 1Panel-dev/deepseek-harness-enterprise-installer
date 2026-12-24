@@ -32,3 +32,18 @@ jobs:
     with:
       dsh_ref: 'dsh-v0.3.0-rc.4'
       product_name: '1Panel Enterprise Agent'
+  build-server-binary:
+    name: 构建Server二进制文件
+    runs-on: ubuntu-latest
+    steps:
+      - name: build
+        run: |
+          eho > aa
+  build-docker-images:
+    name: 制作镜像
+    needs: [build-client-linux, build-client-macos, build-server-binary]
+    runs-on: ubuntu-latest
+    steps:
+      - name: build
+        run: |
+          eho > aa
