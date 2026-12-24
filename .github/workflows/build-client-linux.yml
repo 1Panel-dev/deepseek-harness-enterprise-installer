@@ -124,14 +124,32 @@ jobs:
         working-directory: deepseek-harness/apps/desktop
         run: |
           set -euo pipefail
-          # 上游 desktop-build-paths.mjs 的白名单只列了 linux-x64，
-          # 但 primary-runtime lock.json 已含 linux-arm64 产物，且 prepare 链路
-          # 全部经由这两个函数取平台/架构 —— 补齐白名单与映射即可全链路生效。
+          # 上游只声明了 linux-x64，但 primary-runtime lock.json 已含 linux-arm64 产物。
+          # 必须同时补齐【运行时逻辑】和【TypeScript 类型】两层，否则
+          # host aggregate check (tsc) 会报 TS2353: 'linux-arm64' 不在 Record 键类型里。
+
+          # --- 1. desktop-build-paths.mjs: 白名单 + 平台映射 + JSDoc 联合类型 ---
           sed -i "s/'win-x64', 'linux-x64'\]/'win-x64', 'linux-x64', 'linux-arm64']/" scripts/desktop-build-paths.mjs
           sed -i "s/'linux-x64': { platform: 'linux', arch: 'x64' },/'linux-x64': { platform: 'linux', arch: 'x64' }, 'linux-arm64': { platform: 'linux', arch: 'arm64' },/" scripts/desktop-build-paths.mjs
-          grep -n "linux-arm64" scripts/desktop-build-paths.mjs
-          # package-target.ts 的宿主机断言（本流程不经过它，但同步补齐以防上游脚本引用）
-          sed -i "s/'linux-x64': { name: 'linux-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64' },/'linux-x64': { name: 'linux-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64' }, 'linux-arm64': { name: 'linux-arm64', platform: 'linux', arch: 'arm64', builderPlatform: '--linux', builderArch: '--arm64' },/" scripts/package-target.ts || true
+          # JSDoc 里的联合类型出现 4 次（@returns/@param/@type cast），全部扩列
+          sed -i "s/'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'/'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64' | 'linux-arm64'/g" scripts/desktop-build-paths.mjs
+          # unpackedDesktopPaths: linux-arm64 也走 linux-unpacked 分支（否则会误入 mac 分支）
+          sed -i "s/target === 'win-x64' || target === 'linux-x64'/target === 'win-x64' || target === 'linux-x64' || target === 'linux-arm64'/" scripts/desktop-build-paths.mjs
+
+          # --- 2. desktop-build-paths.d.mts: 类型声明（tsc 实际消费的是这份） ---
+          sed -i "s/DesktopAutoUpdateTarget | 'linux-x64'/DesktopAutoUpdateTarget | 'linux-x64' | 'linux-arm64'/" scripts/desktop-build-paths.d.mts
+          sed -i "s/T extends 'linux-x64' ? 'linux'/T extends 'linux-x64' | 'linux-arm64' ? 'linux'/" scripts/desktop-build-paths.d.mts
+          sed -i "s/T extends 'mac-arm64' ? 'arm64' : 'x64'/T extends 'mac-arm64' | 'linux-arm64' ? 'arm64' : 'x64'/" scripts/desktop-build-paths.d.mts
+
+          # --- 3. package-target.ts: TARGETS 增项 + 宿主机断言放行 arm64 ---
+          sed -i "s/'linux-x64': { name: 'linux-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64' },/'linux-x64': { name: 'linux-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64' }, 'linux-arm64': { name: 'linux-arm64', platform: 'linux', arch: 'arm64', builderPlatform: '--linux', builderArch: '--arm64' },/" scripts/package-target.ts
+          # 原断言 linux 目标强制 x64 宿主机；改为按目标架构精确匹配
+          sed -i "s/target.platform === 'linux' \&\& (hostPlatform !== 'linux' || hostArch !== 'x64')/target.platform === 'linux' \&\& (hostPlatform !== 'linux' || hostArch !== target.arch)/" scripts/package-target.ts
+          sed -i "s/desktop package: linux-x64 requires a Linux x64 build host/desktop package: linux targets require a Linux build host of the same architecture/" scripts/package-target.ts
+
+          # 校验补丁全部生效
+          grep -n "linux-arm64" scripts/desktop-build-paths.mjs scripts/desktop-build-paths.d.mts scripts/package-target.ts
+          grep -q "hostArch !== target.arch" scripts/package-target.ts
 
       - name: 构建上游 / Build upstream
         shell: bash

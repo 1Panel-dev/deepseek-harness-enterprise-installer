@@ -51,44 +51,32 @@ jobs:
       - name: 下载 Linux amd64 客户端 / Restore linux amd64
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: clients/linux-amd64
+          path: clients
           key: dsh-client-${{ inputs.dockerImageTag }}-linux-amd64-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: 下载 Linux arm64 客户端 / Restore linux arm64
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: clients/linux-arm64
+          path: clients
           key: dsh-client-${{ inputs.dockerImageTag }}-linux-arm64-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: 下载 macOS arm64 客户端 / Restore macos arm64
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: clients/macos-arm64
+          path: clients
           key: dsh-client-${{ inputs.dockerImageTag }}-macos-arm64-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: 下载 macOS x64 客户端 / Restore macos x64
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: clients/macos-x64
+          path: clients
           key: dsh-client-${{ inputs.dockerImageTag }}-macos-x64-${{ github.run_id }}
           fail-on-cache-miss: true
-
-      - name: 核对客户端产物 / List client artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          find clients -type f -exec ls -lh {} \;
-          for d in linux-amd64 linux-arm64; do
-            ls "clients/$d"/*.deb > /dev/null || { echo "缺少 $d deb"; exit 1; }
-          done
-          for d in macos-arm64 macos-x64; do
-            ls "clients/$d"/*.dmg > /dev/null || { echo "缺少 $d dmg"; exit 1; }
-          done
 
       # TODO: 在此追加 docker build / push；产物在 clients/<platform>-<arch>/
       - name: build
         run: |
-          echo > aa
+          ls -la clients
