@@ -48,18 +48,18 @@ jobs:
     steps:
       # cache key 与子 workflow 的 save 严格一致（image_tag + 平台架构 + run_id）；
       # 不带 restore-keys，未命中即失败，避免拿旧版本产物打镜像。
-      - name: 下载 Ubuntu amd64 客户端 / Restore ubuntu amd64
+      - name: 下载 Linux amd64 客户端 / Restore linux amd64
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: clients/ubuntu-amd64
-          key: dsh-client-${{ inputs.dockerImageTag }}-ubuntu-amd64-${{ github.run_id }}
+          path: clients/linux-amd64
+          key: dsh-client-${{ inputs.dockerImageTag }}-linux-amd64-${{ github.run_id }}
           fail-on-cache-miss: true
 
-      - name: 下载 Ubuntu arm64 客户端 / Restore ubuntu arm64
+      - name: 下载 Linux arm64 客户端 / Restore linux arm64
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: clients/ubuntu-arm64
-          key: dsh-client-${{ inputs.dockerImageTag }}-ubuntu-arm64-${{ github.run_id }}
+          path: clients/linux-arm64
+          key: dsh-client-${{ inputs.dockerImageTag }}-linux-arm64-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: 下载 macOS arm64 客户端 / Restore macos arm64
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           find clients -type f -exec ls -lh {} \;
-          for d in ubuntu-amd64 ubuntu-arm64; do
+          for d in linux-amd64 linux-arm64; do
             ls "clients/$d"/*.deb > /dev/null || { echo "缺少 $d deb"; exit 1; }
           done
           for d in macos-arm64 macos-x64; do
