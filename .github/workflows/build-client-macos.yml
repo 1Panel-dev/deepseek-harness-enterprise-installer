@@ -47,7 +47,7 @@ jobs:
           echo "matrix={\"include\":$M}" >> "$GITHUB_OUTPUT"
 
   package-macos:
-    name: macOS ${{ matrix.arch }} 二次打包 / Repack ${{ matrix.target }}
+    name: macOS ${{ matrix.arch }} 打包 / ${{ matrix.target }}
     needs: plan
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
