@@ -147,9 +147,60 @@ jobs:
           sed -i "s/target.platform === 'linux' \&\& (hostPlatform !== 'linux' || hostArch !== 'x64')/target.platform === 'linux' \&\& (hostPlatform !== 'linux' || hostArch !== target.arch)/" scripts/package-target.ts
           sed -i "s/desktop package: linux-x64 requires a Linux x64 build host/desktop package: linux targets require a Linux build host of the same architecture/" scripts/package-target.ts
 
-          # 校验补丁全部生效
-          grep -n "linux-arm64" scripts/desktop-build-paths.mjs scripts/desktop-build-paths.d.mts scripts/package-target.ts
+          # --- 4. desktop-publisher: 发布/自动更新类型链（host tsc 全量检查会扫到） ---
+          # DesktopAutoUpdateTarget 是 DesktopBuildTarget 的子集来源，不扩它则
+          # desktop-edgeone / desktop-upload-plan / retain-desktop-ci 全部报 TS2345。
+          PUB=../desktop-publisher/src
+          sed -i "s/export type DesktopAutoUpdateTarget = 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'/export type DesktopAutoUpdateTarget = 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64' | 'linux-arm64'/" "$PUB/desktop-auto-update-environment.d.mts"
+          # 运行时 mjs 的 JSDoc 联合类型（4 处）与 linux 特判（2 处）+ 上传通道限制（1 处）
+          sed -i "s/'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'/'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64' | 'linux-arm64'/g" "$PUB/desktop-auto-update-environment.mjs"
+          sed -i "s/target !== 'linux-x64' \&\& !UPDATE_TARGETS.has(target)/target !== 'linux-x64' \&\& target !== 'linux-arm64' \&\& !UPDATE_TARGETS.has(target)/g" "$PUB/desktop-auto-update-environment.mjs"
+          sed -i "s/update.target === 'linux-x64' \&\& (update.channel !== 'nightly'/(update.target === 'linux-x64' || update.target === 'linux-arm64') \&\& (update.channel !== 'nightly'/" "$PUB/desktop-auto-update-environment.mjs"
+          # publish-targets: workflow 映射 / zod enum / AppImage 文件名 / qualification
+          # 含换行或反引号的插入用 python3，避免 sed 转义歧义
+          python3 - "$PUB/desktop-publish-targets.ts" <<'PY'
+          import sys
+          path = sys.argv[1]
+          s = open(path).read()
+          pairs = [
+            ("  'linux-x64': '.github/workflows/linux-package.yml',",
+             "  'linux-x64': '.github/workflows/linux-package.yml',\n  'linux-arm64': '.github/workflows/linux-package.yml',"),
+            ("z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64'])",
+             "z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64', 'linux-arm64'])"),
+            ("  if (target === 'linux-x64') return `deepseek-harness-${version}-linux-x86_64.AppImage`",
+             "  if (target === 'linux-x64') return `deepseek-harness-${version}-linux-x86_64.AppImage`\n  if (target === 'linux-arm64') return `deepseek-harness-${version}-linux-arm64.AppImage`"),
+            ("if (target === 'linux-x64') return 'appimage'",
+             "if (target === 'linux-x64' || target === 'linux-arm64') return 'appimage'"),
+          ]
+          for old, new in pairs:
+              assert s.count(old) == 1, f"match != 1: {old[:60]}"
+              s = s.replace(old, new)
+          open(path, 'w').write(s)
+          print('desktop-publish-targets.ts patched')
+          PY
+          # release-store: Linux 发布约束同样覆盖 arm64
+          sed -i "s/source.target !== 'linux-x64' || (source.preset === 'test'/(source.target !== 'linux-x64' \&\& source.target !== 'linux-arm64') || (source.preset === 'test'/" "$PUB/desktop-release-store.ts"
+
+          # --- 5. desktop-upload-plan.ts: 上传目标表补 arm64 行 ---
+          python3 - scripts/desktop-upload-plan.ts <<'PY'
+          import sys
+          path = sys.argv[1]
+          s = open(path).read()
+          old = "  'linux-x64': { platform: 'linux', arch: 'x64' },"
+          new = old + "\n  'linux-arm64': { platform: 'linux', arch: 'arm64' },"
+          assert s.count(old) == 1
+          open(path, 'w').write(s.replace(old, new))
+          print('desktop-upload-plan.ts patched')
+          PY
+
+          # 校验补丁全部生效（每个文件都必须出现 linux-arm64）
+          for f in scripts/desktop-build-paths.mjs scripts/desktop-build-paths.d.mts scripts/package-target.ts \
+                   scripts/desktop-upload-plan.ts "$PUB/desktop-auto-update-environment.d.mts" \
+                   "$PUB/desktop-auto-update-environment.mjs" "$PUB/desktop-publish-targets.ts" "$PUB/desktop-release-store.ts"; do
+            grep -q "linux-arm64" "$f" || { echo "补丁未生效: $f"; exit 1; }
+          done
           grep -q "hostArch !== target.arch" scripts/package-target.ts
+          echo "arm64 目标扩展补丁全部生效"
 
       - name: 构建上游 / Build upstream
         shell: bash
