@@ -193,10 +193,73 @@ jobs:
           print('desktop-upload-plan.ts patched')
           PY
 
+          # --- 6. 发布链路其余消费方（全量扫描上游后一次补齐，含类型与运行时特判） ---
+          python3 - <<'PY'
+          import pathlib
+          PUB = pathlib.Path('../desktop-publisher/src')
+          SCR = pathlib.Path('scripts')
+          def sub(path, old, new, count=1):
+              p = pathlib.Path(path)
+              s = p.read_text()
+              n = s.count(old)
+              assert n == count, f"{path}: expected {count} got {n}: {old[:70]}"
+              p.write_text(s.replace(old, new))
+              print(f"patched {p.name}: {old[:50]}")
+          # 类型层（本轮 tsc 报错点）
+          sub(PUB/'desktop-publish-route.ts',
+              "readonly target: 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'",
+              "readonly target: 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64' | 'linux-arm64'")
+          sub(PUB/'desktop-rollout.ts',
+              "{ 'mac-arm64': 'darwin', 'mac-x64': 'darwin', 'win-x64': 'win32', 'linux-x64': 'linux' } as const",
+              "{ 'mac-arm64': 'darwin', 'mac-x64': 'darwin', 'win-x64': 'win32', 'linux-x64': 'linux', 'linux-arm64': 'linux' } as const")
+          sub(PUB/'desktop-rollout.ts',
+              "source.target === 'mac-arm64' ? 'arm64' : 'x64'",
+              "source.target === 'mac-arm64' || source.target === 'linux-arm64' ? 'arm64' : 'x64'")
+          sub(SCR/'desktop-publication-summary.ts',
+              "{ 'mac-arm64': '.dmg', 'mac-x64': '.dmg', 'win-x64': '.exe', 'linux-x64': '.AppImage' }",
+              "{ 'mac-arm64': '.dmg', 'mac-x64': '.dmg', 'win-x64': '.exe', 'linux-x64': '.AppImage', 'linux-arm64': '.AppImage' }")
+          # 运行时 linux 特判泛化到 arm64（发布/保留链路，unsigned 不执行但保持语义一致）
+          sub(SCR/'retain-desktop-ci.ts',
+              "const linux = target === 'linux-x64'",
+              "const linux = target === 'linux-x64' || target === 'linux-arm64'")
+          sub(SCR/'verify-retained-desktop.ts',
+              "if (source.target === 'linux-x64') {\n    if (process.platform !== 'linux' || process.arch !== 'x64'",
+              "if (source.target === 'linux-x64' || source.target === 'linux-arm64') {\n    if (process.platform !== 'linux' || process.arch !== (source.target === 'linux-arm64' ? 'arm64' : 'x64')")
+          sub(PUB/'desktop-publish-route.ts',
+              "source.target !== 'linux-x64' || (source.preset === 'test'",
+              "(source.target !== 'linux-x64' && source.target !== 'linux-arm64') || (source.preset === 'test'")
+          sub(PUB/'desktop-rollout.ts',
+              "if (source.target === 'linux-x64' && (source.preset !== 'test'",
+              "if ((source.target === 'linux-x64' || source.target === 'linux-arm64') && (source.preset !== 'test'")
+          sub(PUB/'desktop-website-installer.ts',
+              "if (route.target === 'linux-x64' || source.channel !== 'stable'",
+              "if (route.target === 'linux-x64' || route.target === 'linux-arm64' || source.channel !== 'stable'")
+          sub(PUB/'publish-website-ci.ts',
+              "if (manifest.source.target === 'linux-x64') throw",
+              "if (manifest.source.target === 'linux-x64' || manifest.source.target === 'linux-arm64') throw")
+          sub(PUB/'publish-desktop-rollout-ci.ts',
+              "if (route.target === 'linux-x64' && (route.preset !== 'test'",
+              "if ((route.target === 'linux-x64' || route.target === 'linux-arm64') && (route.preset !== 'test'")
+          sub(PUB/'resolve-retained-desktop-publish-ci.ts',
+              "if (route.target === 'linux-x64' && [inputs.DESKTOP_UPLOAD_WEBSITE",
+              "if ((route.target === 'linux-x64' || route.target === 'linux-arm64') && [inputs.DESKTOP_UPLOAD_WEBSITE")
+          sub(SCR/'publish-desktop-ci.ts',
+              "if (route.target === 'linux-x64' && (route.preset !== 'test'",
+              "if ((route.target === 'linux-x64' || route.target === 'linux-arm64') && (route.preset !== 'test'")
+          sub(SCR/'desktop-publication-summary.ts',
+              "target === 'linux-x64' ? row('AppImage 完整性'",
+              "(target === 'linux-x64' || target === 'linux-arm64') ? row('AppImage 完整性'")
+          print('round-3 patches applied')
+          PY
+
           # 校验补丁全部生效（每个文件都必须出现 linux-arm64）
           for f in scripts/desktop-build-paths.mjs scripts/desktop-build-paths.d.mts scripts/package-target.ts \
-                   scripts/desktop-upload-plan.ts "$PUB/desktop-auto-update-environment.d.mts" \
-                   "$PUB/desktop-auto-update-environment.mjs" "$PUB/desktop-publish-targets.ts" "$PUB/desktop-release-store.ts"; do
+                   scripts/desktop-upload-plan.ts scripts/retain-desktop-ci.ts scripts/verify-retained-desktop.ts \
+                   scripts/publish-desktop-ci.ts scripts/desktop-publication-summary.ts \
+                   "$PUB/desktop-auto-update-environment.d.mts" "$PUB/desktop-auto-update-environment.mjs" \
+                   "$PUB/desktop-publish-targets.ts" "$PUB/desktop-release-store.ts" "$PUB/desktop-publish-route.ts" \
+                   "$PUB/desktop-rollout.ts" "$PUB/desktop-website-installer.ts" "$PUB/publish-website-ci.ts" \
+                   "$PUB/publish-desktop-rollout-ci.ts" "$PUB/resolve-retained-desktop-publish-ci.ts"; do
             grep -q "linux-arm64" "$f" || { echo "补丁未生效: $f"; exit 1; }
           done
           grep -q "hostArch !== target.arch" scripts/package-target.ts
