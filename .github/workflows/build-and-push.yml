@@ -24,11 +24,11 @@ jobs:
     name: 构建Linux客户端
     uses: ./.github/workflows/build-client-linux.yml
     with:
-      dsh_ref: ${{ env.DSH_REF }}
-      product_name: ${{ env.PRODUCT_NAME }}
+      dsh_ref: 'dsh-v0.3.0-rc.4'
+      product_name: '1Panel Enterprise Agent'
   build-client-macos:
     name: 构建MacOS客户端
     uses: ./.github/workflows/build-client-macos.yml
     with:
-      dsh_ref: ${{ env.DSH_REF }}
-      product_name: ${{ env.PRODUCT_NAME }}
+      dsh_ref: 'dsh-v0.3.0-rc.4'
+      product_name: '1Panel Enterprise Agent'
