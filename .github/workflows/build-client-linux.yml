@@ -133,8 +133,11 @@ jobs:
           sed -i "s/'linux-x64': { platform: 'linux', arch: 'x64' },/'linux-x64': { platform: 'linux', arch: 'x64' }, 'linux-arm64': { platform: 'linux', arch: 'arm64' },/" scripts/desktop-build-paths.mjs
           # JSDoc 里的联合类型出现 4 次（@returns/@param/@type cast），全部扩列
           sed -i "s/'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'/'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64' | 'linux-arm64'/g" scripts/desktop-build-paths.mjs
-          # unpackedDesktopPaths: linux-arm64 也走 linux-unpacked 分支（否则会误入 mac 分支）
+          # unpackedDesktopPaths: linux-arm64 也走 linux 分支（否则会误入 mac 分支）
           sed -i "s/target === 'win-x64' || target === 'linux-x64'/target === 'win-x64' || target === 'linux-x64' || target === 'linux-arm64'/" scripts/desktop-build-paths.mjs
+          # electron-builder 解包目录命名: 非默认架构(x64)带后缀 → arm64 实际输出 linux-arm64-unpacked/
+          # (app-builder-lib platformPackager: buildConfigurationKey + getArchSuffix + '-unpacked')
+          sed -i "s/windows ? 'win-unpacked' : 'linux-unpacked'/windows ? 'win-unpacked' : target === 'linux-arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked'/" scripts/desktop-build-paths.mjs
 
           # --- 2. desktop-build-paths.d.mts: 类型声明（tsc 实际消费的是这份） ---
           sed -i "s/DesktopAutoUpdateTarget | 'linux-x64'/DesktopAutoUpdateTarget | 'linux-x64' | 'linux-arm64'/" scripts/desktop-build-paths.d.mts
@@ -359,7 +362,7 @@ jobs:
             cat > "$profile" <<EOF
           abi <abi/4.0>,
           include <tunables/global>
-          profile dsh-unpacked-ci "$DSH_SRC_DIR/apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/linux-unpacked/**" flags=(unconfined) { userns, }
+          profile dsh-unpacked-ci "$DSH_SRC_DIR/apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/${{ matrix.arch == 'arm64' && 'linux-arm64-unpacked' || 'linux-unpacked' }}/**" flags=(unconfined) { userns, }
           profile dsh-electron-ci "$DSH_SRC_DIR/apps/desktop/.desktop-build/targets/${{ matrix.target }}/electron/electron" flags=(unconfined) { userns, }
           EOF
             sudo apparmor_parser -r "$profile" || true
@@ -373,7 +376,8 @@ jobs:
           # 上游 runtime 校验
           pnpm exec tsx scripts/smoke-packaged-runtime.ts --unsigned
 
-          UNPACKED=".desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/linux-unpacked"
+          # electron-builder 非默认架构解包目录带后缀: arm64 → linux-arm64-unpacked
+          UNPACKED=".desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/${{ matrix.arch == 'arm64' && 'linux-arm64-unpacked' || 'linux-unpacked' }}"
           EXEC_NAME=deepseek-harness
           if [[ "$PRODUCT_NAME" != "DeepSeek Harness" ]]; then
             EXEC_NAME="$(printf '%s' "$PRODUCT_NAME" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')"
