@@ -1,35 +1,18 @@
-name: Repack DSH for Ubuntu
+name: Build Client for Linux
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      dsh_ref:
-        description: "上游 ref / tag / commit（默认 dsh-v0.3.0-rc.4）"
-        required: false
-        type: string
-        default: dsh-v0.3.0-rc.4
-      product_name:
-        description: "二次打包产品名（留空保持 DeepSeek Harness）"
-        required: false
-        type: string
-        default: "1Panel Enterprise Agent"
-      arch:
-        description: "目标架构（both = amd64 + arm64 双矩阵）"
-        required: false
-        type: choice
-        options: [both, amd64, arm64]
-        default: both
-
-concurrency:
-  group: dsh-linux-${{ github.ref }}
-  cancel-in-progress: true
+      dsh_ref: { type: string, required: true }
+      product_name: { type: string, required: true }
+      arch: { type: string, default: both }
 
 permissions:
   contents: read
 
 env:
-  DSH_REF: ${{ inputs.dsh_ref || 'dsh-v0.3.0-rc.4' }}
-  PRODUCT_NAME: ${{ inputs.product_name || 'DeepSeek Harness' }}
+  DSH_REF: ${{ inputs.dsh_ref }}
+  PRODUCT_NAME: ${{ inputs.product_name }}
   DSH_TYPESCRIPT_COMPILER: typescript6
   DSH_SRC_DIR: ${{ github.workspace }}/deepseek-harness
   DSH_CACHE_DIR: /home/runner/.dsh-cache
@@ -130,11 +113,10 @@ jobs:
           pnpm install --frozen-lockfile
 
       # ---------- 3. 编译打包 ----------
-      - name: 构建上游 / Build upstream
-        shell: bash
-        working-directory: deepseek-harness
-        run: pnpm run build --profile local
-
+      # 注意: 对上游跟踪文件的任何修改（sed 补丁）必须放在 build 之前！
+      # 上游 build 会把 git 脏标记 DSH_CLIENT_GIT_DIRTY 写进构建记录，
+      # pack-local-packages 会重算并精确比对；build 后再改文件会导致
+      # "client build environment differs ... DSH_CLIENT_GIT_DIRTY" 报错。
       - name: 扩展上游目标支持 arm64 / Enable linux-arm64 target
         if: matrix.arch == 'arm64'
         shell: bash
@@ -149,6 +131,11 @@ jobs:
           grep -n "linux-arm64" scripts/desktop-build-paths.mjs
           # package-target.ts 的宿主机断言（本流程不经过它，但同步补齐以防上游脚本引用）
           sed -i "s/'linux-x64': { name: 'linux-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64' },/'linux-x64': { name: 'linux-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64' }, 'linux-arm64': { name: 'linux-arm64', platform: 'linux', arch: 'arm64', builderPlatform: '--linux', builderArch: '--arm64' },/" scripts/package-target.ts || true
+
+      - name: 构建上游 / Build upstream
+        shell: bash
+        working-directory: deepseek-harness
+        run: pnpm run build --profile local
 
       - name: 打包包族与准备运行时 / Pack families and prepare runtime
         shell: bash

@@ -1,35 +1,18 @@
-name: Repack DSH for macOS
+name: Build Client for macOS
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      dsh_ref:
-        description: "上游 ref / tag / commit（默认 dsh-v0.3.0-rc.4）"
-        required: false
-        type: string
-        default: dsh-v0.3.0-rc.4
-      product_name:
-        description: "二次打包产品名（留空保持 DeepSeek Harness）"
-        required: false
-        type: string
-        default: "1Panel Enterprise Agent"
-      arch:
-        description: "目标架构（both = arm64 + x64 双矩阵）"
-        required: false
-        type: choice
-        options: [both, arm64, x64]
-        default: both
-
-concurrency:
-  group: dsh-macos-${{ github.ref }}
-  cancel-in-progress: true
+      dsh_ref: { type: string, required: true }
+      product_name: { type: string, required: true }
+      arch: { type: string, default: both }
 
 permissions:
   contents: read
 
 env:
-  DSH_REF: ${{ inputs.dsh_ref || 'dsh-v0.3.0-rc.4' }}
-  PRODUCT_NAME: ${{ inputs.product_name || 'DeepSeek Harness' }}
+  DSH_REF: ${{ inputs.dsh_ref }}
+  PRODUCT_NAME: ${{ inputs.product_name }}
   DSH_TYPESCRIPT_COMPILER: typescript6
   # 对齐上游 unsigned 打包契约（全 job 生效）
   CI: "true"

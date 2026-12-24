@@ -1,0 +1,34 @@
+name: Build And Push
+
+on:
+  workflow_dispatch:
+    inputs:
+      dockerImageTag:
+        description: '版本号(Image Tag)'
+        default: 'v1.0.0-dev'
+        required: true
+
+concurrency:
+  group: 1panel-dsh-build-and-push-${{ inputs.dockerImageTag }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PRODUCT_NAME: '1Panel Enterprise Agent'
+  DSH_REF: 'dsh-v0.3.0-rc.4'
+
+jobs:
+  build-client-linux:
+    name: 构建Linux客户端
+    uses: ./.github/workflows/build-client-linux.yml
+    with:
+      dsh_ref: ${{ env.DSH_REF }}
+      product_name: ${{ env.PRODUCT_NAME }}
+  build-client-macos:
+    name: 构建MacOS客户端
+    uses: ./.github/workflows/build-client-macos.yml
+    with:
+      dsh_ref: ${{ env.DSH_REF }}
+      product_name: ${{ env.PRODUCT_NAME }}
