@@ -1,0 +1,250 @@
+name: Repack DSH for macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      dsh_ref:
+        description: "上游 ref / tag / commit（默认 dsh-v0.3.0-rc.4）"
+        required: false
+        type: string
+        default: dsh-v0.3.0-rc.4
+      product_name:
+        description: "二次打包产品名（留空保持 DeepSeek Harness）"
+        required: false
+        type: string
+        default: "1Panel Enterprise Agent"
+      arch:
+        description: "目标架构（both = arm64 + x64 双矩阵）"
+        required: false
+        type: choice
+        options: [both, arm64, x64]
+        default: both
+
+concurrency:
+  group: dsh-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DSH_REF: ${{ inputs.dsh_ref || 'dsh-v0.3.0-rc.4' }}
+  PRODUCT_NAME: ${{ inputs.product_name || 'DeepSeek Harness' }}
+  DSH_TYPESCRIPT_COMPILER: typescript6
+  # 对齐上游 unsigned 打包契约（全 job 生效）
+  CI: "true"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  DSH_DESKTOP_UNSIGNED: "1"
+  DSH_DESKTOP_APP_ID: cn.1panel.deepseek-harness-enterprise
+  DSH_DESKTOP_TARGET_PLATFORM: darwin
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+jobs:
+  # 按输入的 arch 生成矩阵（both / arm64 / x64）
+  plan:
+    name: 规划目标矩阵 / Plan targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: 生成矩阵 / Build matrix
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARM='{"target":"mac-arm64","arch":"arm64","os":"macos-26"}'
+          X64='{"target":"mac-x64","arch":"x64","os":"macos-26-intel"}'
+          case "${{ inputs.arch || 'both' }}" in
+            arm64) M="[$ARM]" ;;
+            x64)   M="[$X64]" ;;
+            *)     M="[$ARM,$X64]" ;;
+          esac
+          echo "matrix={\"include\":$M}" >> "$GITHUB_OUTPUT"
+
+  package-macos:
+    name: macOS ${{ matrix.arch }} 二次打包 / Repack ${{ matrix.target }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      DSH_SRC_DIR: ${{ github.workspace }}/deepseek-harness
+      DSH_CACHE_DIR: ${{ runner.temp }}/dsh-cache
+      DSH_DESKTOP_TARGET_ARCH: ${{ matrix.arch }}
+      DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-cache
+      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/dsh-cache/electron-builder
+    steps:
+      # ---------- 1. 从 DSH 仓库下载源码 ----------
+      - name: 解析上游 commit / Resolve upstream commit
+        id: ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git ls-remote https://github.com/deepseek-ai/deepseek-harness.git \
+            "refs/tags/$DSH_REF" "refs/tags/$DSH_REF^{}" "$DSH_REF" | tail -1 | cut -f1)"
+          [[ -n "$sha" ]] || { echo "无法解析上游 ref: $DSH_REF"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "上游 $DSH_REF -> $sha"
+
+      - name: 检出 DSH 源码 / Checkout deepseek-harness
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: deepseek-ai/deepseek-harness
+          ref: ${{ steps.ref.outputs.sha }}
+          path: deepseek-harness
+          submodules: recursive
+          fetch-depth: 1
+
+      # ---------- 2. 环境准备 ----------
+      - name: 安装 pnpm / Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+
+      - name: 安装 Node.js / Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: 关闭 Spotlight 索引 / Disable Spotlight indexing
+        shell: bash
+        run: sudo mdutil -a -i off || true
+
+      - name: 安装工作区依赖 / Install dependencies
+        shell: bash
+        working-directory: deepseek-harness
+        run: |
+          set -euo pipefail
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      # ---------- 3. 编译打包 ----------
+      - name: 构建上游 / Build upstream
+        shell: bash
+        working-directory: deepseek-harness
+        run: pnpm run build --profile local
+
+      - name: 构建原生模块 / Build native addons
+        shell: bash
+        working-directory: deepseek-harness/apps/desktop
+        run: pnpm run build:native --arch ${{ matrix.arch }}
+
+      - name: 打包包族与准备运行时 / Pack families and prepare runtime
+        shell: bash
+        working-directory: deepseek-harness
+        run: |
+          set -euo pipefail
+          TARGET_ROOT="$DSH_SRC_DIR/apps/desktop/.desktop-build/targets/${{ matrix.target }}"
+          PACKED="$TARGET_ROOT/packed"
+          pnpm exec tsx apps/desktop/scripts/pack-local-packages.ts --out "$PACKED/dsh"
+          pnpm --dir apps/desktop-host pack --pack-destination "$PACKED/dsh"
+          pnpm run release:pack --family vendor --out "$PACKED/vendor"
+          rm -rf "$PACKED/landlock" && mkdir -p "$PACKED/landlock"
+          pnpm --dir native/system run build:ts
+          pnpm --dir native/system/packages/entry pack --pack-destination "$PACKED/landlock"
+          # Electron 与内置 Python 运行时（下载走缓存目录）
+          (cd apps/desktop && pnpm run prepare:runtime)
+          (cd apps/desktop && pnpm run prepare:packages)
+          (cd apps/desktop && pnpm run prepare:dsh)
+
+      - name: 二次打包定制品牌 / Rebrand (optional)
+        shell: bash
+        working-directory: deepseek-harness/apps/desktop
+        run: |
+          set -euo pipefail
+          if [[ "$PRODUCT_NAME" == "DeepSeek Harness" ]]; then
+            echo "保持上游品牌，跳过重命名"
+            exit 0
+          fi
+          # macOS 可执行名保持产品名原样（.app/Contents/MacOS/<productName>）
+          sed -i '' "s/productName: 'DeepSeek Harness'/productName: '$PRODUCT_NAME'/" scripts/electron-builder-config.mjs
+          # 同步上游冒烟/路径脚本引用的 .app 与可执行名
+          sed -i '' "s/'DeepSeek Harness.app'/'$PRODUCT_NAME.app'/g" scripts/desktop-build-paths.mjs
+          sed -i '' "s/'MacOS', 'DeepSeek Harness'/'MacOS', '$PRODUCT_NAME'/g" scripts/desktop-build-paths.mjs
+
+      - name: electron-builder 打包 / Package dmg (unsigned, ad-hoc signed)
+        shell: bash
+        working-directory: deepseek-harness/apps/desktop
+        run: |
+          set -euo pipefail
+          # unsigned 模式下 mac target 仅 dmg，签名 identity 为 '-'（ad-hoc）
+          pnpm exec electron-builder \
+            --config electron-builder.config.mjs \
+            --mac --${{ matrix.arch }} \
+            --publish never
+          ls -lh ".desktop-build/targets/${{ matrix.target }}/unsigned-artifacts/"
+
+      # ---------- 4. 测试 ----------
+      - name: 冒烟测试 / Smoke tests
+        shell: bash
+        working-directory: deepseek-harness/apps/desktop
+        run: |
+          set -euo pipefail
+          # 上游 runtime 校验（Electron Node 模式，无需图形环境）
+          pnpm exec tsx scripts/smoke-packaged-runtime.ts --unsigned
+
+          ART=".desktop-build/targets/${{ matrix.target }}/unsigned-artifacts"
+          APP_NAME="$PRODUCT_NAME"
+          # arm64 输出目录为 mac-arm64/，x64 为 mac/（electron-builder 约定）
+          APP_DIR="$ART/mac"
+          [[ "${{ matrix.arch }}" == arm64 ]] && APP_DIR="$ART/mac-arm64"
+          APP="$APP_DIR/$APP_NAME.app"
+          BIN="$APP/Contents/MacOS/$APP_NAME"
+          RES="$APP/Contents/Resources"
+
+          # .app 完整性
+          [[ -x "$BIN" ]] || { echo "缺少可执行文件: $BIN"; exit 1; }
+          for f in app.asar runtime/primary-runtime/runtime.json; do
+            [[ -e "$RES/$f" ]] || { echo "缺少打包资源: $RES/$f"; exit 1; }
+          done
+
+          # Mach-O 架构校验（lipo 随 Xcode CLT 提供）
+          lipo -archs "$BIN" | grep -qw "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}" \
+            || { echo "Mach-O 架构不符: $(lipo -archs "$BIN")"; exit 1; }
+
+          # ad-hoc 签名完整性（unsigned 构建 identity '-' 仍会 ad-hoc 签名）
+          codesign --verify --strict "$APP"
+
+          # Bundle 元数据
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist"
+
+          # 内置 Python 自包含验证: 清空 PATH，只靠打包内运行时 import 关键库
+          # 注意: 仅断言上游 primary-runtime lock.json 里的包
+          PY="$RES/runtime/primary-runtime/dependencies/python/bin/python3"
+          [[ -x "$PY" ]] || { echo "缺少内置 Python: $PY"; exit 1; }
+          PYSCRATCH="$(mktemp -d)"
+          env -i PATH= TMPDIR="$PYSCRATCH" \
+            "$PY" -I -B -c 'import numpy, pandas, PIL, lxml, docx, pptx, openpyxl, xlsxwriter, pypdf'
+          rm -rf "$PYSCRATCH"
+
+          # Electron Node 模式可启动
+          ELECTRON_RUN_AS_NODE=1 "$BIN" -e 'console.log("electron-node-ok")' | grep -q electron-node-ok
+          echo "全部冒烟通过 (app=$APP)"
+
+      - name: 收集并验证 dmg / Collect and verify dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ART="$DSH_SRC_DIR/apps/desktop/.desktop-build/targets/${{ matrix.target }}/unsigned-artifacts"
+          find "$ART" -maxdepth 1 -name '*.dmg' -exec cp -v {} dist/ \;
+          ls -lh dist/
+          test -n "$(ls dist/*.dmg 2>/dev/null)" || { echo "未产出 dmg"; exit 1; }
+          # 挂载 dmg 验证 .app 存在后卸载（替代 Linux 的 deb 安装验证）
+          MOUNT="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" dist/*.dmg
+          ls "$MOUNT"
+          test -d "$MOUNT/$PRODUCT_NAME.app" || { hdiutil detach "$MOUNT"; echo "dmg 内缺少 .app"; exit 1; }
+          hdiutil detach "$MOUNT"
+
+      - name: 上传产物 / Upload artifacts
+        uses: actions/upload-artifact@6f51ac03b9356f520e9adb1b1b7802705f340c2b # v4.5.0
+        with:
+          name: dsh-macos-${{ matrix.arch }}-unsigned
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
