@@ -1,11 +1,17 @@
 name: Build And Push
 
+# 纯编排：业务脚本在 1Panel-dev/deepseek-harness-enterprise-dev 仓库
+# installer/package/scripts/ 下，本文件只负责调用与产物交接。
 on:
   workflow_dispatch:
     inputs:
       dockerImageTag:
         description: '版本号(Image Tag)'
         default: 'v1.0.0-dev'
+        required: true
+      devRef:
+        description: '脚本仓库分支/tag（deepseek-harness-enterprise-dev）'
+        default: 'main'
         required: true
 
 concurrency:
@@ -27,6 +33,9 @@ jobs:
       dsh_ref: 'dsh-v0.3.0-rc.4'
       product_name: '1Panel Enterprise Agent'
       image_tag: ${{ inputs.dockerImageTag }}
+      dev_ref: ${{ inputs.devRef }}
+    secrets:
+      DEV_REPO_TOKEN: ${{ secrets.DEV_REPO_TOKEN }}
   build-client-macos:
     name: 构建MacOS客户端
     uses: ./.github/workflows/build-client-macos.yml
@@ -34,40 +43,62 @@ jobs:
       dsh_ref: 'dsh-v0.3.0-rc.4'
       product_name: '1Panel Enterprise Agent'
       image_tag: ${{ inputs.dockerImageTag }}
+      dev_ref: ${{ inputs.devRef }}
+    secrets:
+      DEV_REPO_TOKEN: ${{ secrets.DEV_REPO_TOKEN }}
+  build-client-windows:
+    name: 构建Windows客户端
+    uses: ./.github/workflows/build-client-windows.yml
+    with:
+      dsh_ref: 'dsh-v0.3.0-rc.4'
+      product_name: '1Panel Enterprise Agent'
+      image_tag: ${{ inputs.dockerImageTag }}
+      dev_ref: ${{ inputs.devRef }}
+    secrets:
+      DEV_REPO_TOKEN: ${{ secrets.DEV_REPO_TOKEN }}
   build-server-binary:
     name: 构建Server二进制文件
     runs-on: ubuntu-latest
     steps:
+      - name: 检出脚本仓库 / Checkout dev scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: 1Panel-dev/deepseek-harness-enterprise-dev
+          ref: ${{ inputs.devRef }}
+          token: ${{ secrets.DEV_REPO_TOKEN }}
+          path: dev
+          fetch-depth: 1
+
       - name: build
-        run: |
-          echo > aa
+        run: bash dev/installer/package/scripts/server-linux.sh build
   build-docker-images:
     name: 制作镜像
-    needs: [build-client-linux, build-client-macos, build-server-binary]
+    needs: [build-client-linux, build-client-macos, build-client-windows, build-server-binary]
     runs-on: ubuntu-latest
     steps:
+      - name: 检出脚本仓库 / Checkout dev scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: 1Panel-dev/deepseek-harness-enterprise-dev
+          ref: ${{ inputs.devRef }}
+          token: ${{ secrets.DEV_REPO_TOKEN }}
+          path: dev
+          fetch-depth: 1
+
       # 用 artifact 在同一 run 内跨 job 传递产物（cache 的 version 含 path 哈希，
-      # save path=dist / restore path=clients 不一致会必然 miss，故弃用 cache）。
+      # save/restore path 不一致会必然 miss，故弃用 cache）。
       # 不带 name、按 pattern 匹配，天然只取本次 run 上传的产物，不会拿到旧版本；
       # merge-multiple: false 使每个 artifact 解到 clients/<artifact 名>/ 独立目录。
       - name: 下载全部客户端产物 / Download client artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: dsh-*-unsigned
+          pattern: 1Panel-DSH-Enterprise-*
           path: clients
 
       - name: 校验产物齐全 / Verify artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          ls -la clients
-          for d in dsh-linux-amd64-unsigned dsh-linux-arm64-unsigned dsh-macos-arm64-unsigned dsh-macos-x64-unsigned; do
-            test -d "clients/$d" || { echo "缺少产物目录: $d"; exit 1; }
-            test -n "$(ls "clients/$d")" || { echo "产物目录为空: $d"; exit 1; }
-          done
-          ls -lh clients/*/
+        run: bash dev/installer/package/scripts/verify-artifacts.sh clients
 
-      # TODO: 在此追加 docker build / push；产物在 clients/dsh-<platform>-<arch>-unsigned/
+      # docker build / push 逻辑在 dev 仓库 docker-build.sh（当前为占位）
+      # 产物在 clients/1Panel-DSH-Enterprise-<Mac|Linux|Windows>-<arch>/
       - name: build
-        run: |
-          ls -la clients
+        run: bash dev/installer/package/scripts/docker-build.sh clients
