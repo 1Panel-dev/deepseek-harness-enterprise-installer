@@ -68,7 +68,19 @@ jobs:
       fail-fast: true
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      DSH_SRC_DIR: ${{ github.workspace }}/deepseek-harness
+      # 上游源码必须检出到【工作盘短根】，不能放在 github.workspace 下。
+      # workspace 形如 D:\a\<repo>\<repo>，仓库名重复两次就占掉 76 字符；
+      # 叠加成品自身的 resources\app.asar.unpacked\dsh\node_modules\node-pty\
+      # prebuilds\win32-x64\conpty\conpty.dll 后绝对路径达 265 字符，越过 MAX_PATH(260)。
+      # node-pty 的 conpty.cc 用 wchar_t[MAX_PATH] + PathCombineW 拼 conpty.dll 路径
+      # 且【不检查返回值】：超限时返回 NULL、缓冲区未初始化，报错表现为
+      # "Cannot find conpty.dll at , error code: 3"（路径为空 + ERROR_PATH_NOT_FOUND）。
+      # Node/libuv 走 \\?\ 长路径 API 不受限，所以 JS 能加载、原生拼路径却失败。
+      # 产品代码 subprocess-local 同样传 useConptyDll: true，故这是成品缺陷而非仅冒烟问题。
+      # 短根同时根治 app-cast 静态库的 LNK1104（原路径 261 字符）。
+      # 注意 actions/checkout 硬性拒绝 workspace 之外的 path（input-helper.ts 会抛
+      # "Repository path ... is not under ..."），所以源码改用 git clone 落到短根。
+      DSH_SRC_DIR: D:/dsh
       DSH_CACHE_DIR: ${{ github.workspace }}/.dsh-cache
       DSH_TARGET: ${{ matrix.target }}
       DSH_ARCH: ${{ matrix.arch }}
@@ -89,14 +101,23 @@ jobs:
         id: ref
         run: bash "$DEV_SCRIPTS/client-windows.sh" resolve-ref
 
-      - name: 检出 DSH 源码 / Checkout deepseek-harness
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          repository: deepseek-ai/deepseek-harness
-          ref: ${{ steps.ref.outputs.sha }}
-          path: deepseek-harness
-          submodules: recursive
-          fetch-depth: 1
+      # 不用 actions/checkout：它禁止 workspace 之外的 path，而源码必须在短根（见上方 env 注释）。
+      # 浅克隆指定 commit，等价于原 checkout 的 fetch-depth: 1 + submodules: recursive。
+      - name: 检出 DSH 源码到短根 / Clone deepseek-harness into short root
+        env:
+          DSH_SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # 复用 runner 时短根可能残留上一次构建，先清掉保证干净检出
+          rm -rf "$DSH_SRC_DIR"
+          mkdir -p "$DSH_SRC_DIR"
+          git init --quiet "$DSH_SRC_DIR"
+          git -C "$DSH_SRC_DIR" remote add origin https://github.com/deepseek-ai/deepseek-harness.git
+          git -C "$DSH_SRC_DIR" fetch --quiet --depth 1 origin "$DSH_SHA"
+          git -C "$DSH_SRC_DIR" checkout --quiet --detach FETCH_HEAD
+          git -C "$DSH_SRC_DIR" submodule update --init --recursive --depth 1
+          test "$(git -C "$DSH_SRC_DIR" rev-parse HEAD)" = "$DSH_SHA"
+          echo "上游源码: $DSH_SRC_DIR ($(git -C "$DSH_SRC_DIR" rev-parse --short HEAD))"
 
       - name: 安装 pnpm / Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
