@@ -108,6 +108,13 @@ jobs:
         with:
           node-version: 24
 
+      # 显式安装真实 Python：runner PATH 里的 python3 是 Microsoft Store 的
+      # app execution alias，Git Bash 执行它会段错误（exit 139）。
+      - name: 安装 Python / Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+
       - name: 校验 Windows 工具链 / Verify Windows toolchain
         run: bash "$DEV_SCRIPTS/client-windows.sh" setup-system
 
