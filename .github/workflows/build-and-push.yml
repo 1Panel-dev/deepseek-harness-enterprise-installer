@@ -23,14 +23,14 @@ permissions:
 
 env:
   PRODUCT_NAME: '1Panel Enterprise Agent'
-  DSH_REF: 'dsh-v0.3.0-rc.4'
+  DSH_REF: 'dsh-v0.4.1-alpha.1'
 
 jobs:
   build-client-linux:
     name: 构建Linux客户端
     uses: ./.github/workflows/build-client-linux.yml
     with:
-      dsh_ref: 'dsh-v0.3.0-rc.4'
+      dsh_ref: 'dsh-v0.4.1-alpha.1'
       product_name: '1Panel Enterprise Agent'
       image_tag: ${{ inputs.dockerImageTag }}
       dev_ref: ${{ inputs.devRef }}
@@ -40,7 +40,7 @@ jobs:
     name: 构建MacOS客户端
     uses: ./.github/workflows/build-client-macos.yml
     with:
-      dsh_ref: 'dsh-v0.3.0-rc.4'
+      dsh_ref: 'dsh-v0.4.1-alpha.1'
       product_name: '1Panel Enterprise Agent'
       image_tag: ${{ inputs.dockerImageTag }}
       dev_ref: ${{ inputs.devRef }}
@@ -50,7 +50,7 @@ jobs:
     name: 构建Windows客户端
     uses: ./.github/workflows/build-client-windows.yml
     with:
-      dsh_ref: 'dsh-v0.3.0-rc.4'
+      dsh_ref: 'dsh-v0.4.1-alpha.1'
       product_name: '1Panel Enterprise Agent'
       image_tag: ${{ inputs.dockerImageTag }}
       dev_ref: ${{ inputs.devRef }}

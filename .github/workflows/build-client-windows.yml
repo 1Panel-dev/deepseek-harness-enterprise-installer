@@ -142,14 +142,15 @@ jobs:
       - name: 安装工作区依赖 / Install dependencies
         run: bash "$DEV_SCRIPTS/client-windows.sh" install-deps
 
-      # 以下两个补丁必须早于 build：上游 build 会把 git 脏标记写进构建记录，
+      # 补丁必须早于 build：上游 build 会把 git 脏标记写进构建记录，
       # pack-local-packages 会重算并精确比对，build 后再改文件必然报错。
       - name: unsigned 打包契约补丁 / Patch unsigned packaging contract
         run: bash "$DEV_SCRIPTS/client-windows.sh" patch-build
 
-      - name: 扩展 win-arm64 目标 / Extend win-arm64 target
+      # 自 dsh-v0.4.1-alpha.1 起上游已原生支持 win-arm64，不再打补丁，只校验契约。
+      - name: 校验 win-arm64 支持 / Verify upstream win-arm64 support
         if: matrix.arch == 'arm64'
-        run: bash "$DEV_SCRIPTS/client-windows.sh" patch-arm64
+        run: bash "$DEV_SCRIPTS/client-windows.sh" verify-arm64
 
       - name: 构建上游 / Build upstream
         run: bash "$DEV_SCRIPTS/client-windows.sh" build
